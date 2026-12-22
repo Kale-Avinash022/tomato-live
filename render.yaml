@@ -1,0 +1,27 @@
+# Render blueprint: one web service + managed Postgres + Redis (Key Value).
+services:
+  - type: web
+    name: tomato-live
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: {name: tomato-db, property: connectionString}
+      - key: REDIS_URL
+        fromService: {type: keyvalue, name: tomato-redis, property: connectionString}
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        value: whsec_aiopen_r2_test
+      - key: ENABLE_EVAL_HOOKS
+        value: "true"
+  - type: keyvalue
+    name: tomato-redis
+    plan: starter
+    ipAllowList: []
+databases:
+  - name: tomato-db
+    plan: basic-256mb
