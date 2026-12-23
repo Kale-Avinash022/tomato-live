@@ -2,7 +2,10 @@ import logging
 import uuid
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse
 
 from . import infra as infra_mod
 from .config import settings
@@ -67,3 +70,9 @@ async def request_id(request: Request, call_next):
 
 for r in (auth.router, orders.router, tracking.router, riders.router, payments.router, support.router, system.router):
     app.include_router(r)
+
+
+@app.get("/demo", include_in_schema=False)
+async def demo():
+    """Single-page demo console that drives the API (handy for showing the system working)."""
+    return FileResponse(Path(__file__).parent / "static" / "demo.html")

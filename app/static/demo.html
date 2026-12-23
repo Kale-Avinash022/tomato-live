@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato Live demo console</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root { --bg:#f6f4f1; --card:#fff; --ink:#1d1b19; --muted:#6b6560; --line:#e4dfd9; --red:#d9381e; --green:#1f8a4c; --amber:#b7791f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141210; --card:#1e1b18; --ink:#f1ece6; --muted:#a39b93; --line:#332e29; --red:#ff6a4d; --green:#4cc17f; --amber:#e0a84a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
+  header { padding:16px 20px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:20px; } header span { color:var(--muted); font-size:13px; }
+  main { display:grid; grid-template-columns: 380px 1fr; gap:16px; padding:16px; max-width:1300px; margin:0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:14px; }
+  .card h2 { margin:0 0 10px; font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+  button { font:inherit; padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; margin:0 6px 6px 0; }
+  button.primary { background:var(--red); border-color:var(--red); color:#fff; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  input[type=text] { width:100%; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); font:inherit; }
+  #map { height:340px; border-radius:10px; border:1px solid var(--line); background:var(--bg); display:flex; align-items:center; justify-content:center; color:var(--muted); }
+  .steps { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 10px; }
+  .step { padding:4px 10px; border-radius:999px; border:1px solid var(--line); font-size:12px; color:var(--muted); }
+  .step.done { color:var(--green); border-color:var(--green); } .step.now { background:var(--red); border-color:var(--red); color:#fff; }
+  .kv { display:grid; grid-template-columns: 110px 1fr; gap:2px 8px; font-size:14px; } .kv b { color:var(--muted); font-weight:500; }
+  .log { font:12px/1.5 ui-monospace, Consolas, monospace; max-height:260px; overflow:auto; background:var(--bg); border-radius:8px; padding:8px; border:1px solid var(--line); }
+  .log div { white-space:pre-wrap; word-break:break-all; } .log .ev { color:var(--green); } .log .err { color:var(--red); } .log .req { color:var(--muted); }
+  .offer { display:flex; justify-content:space-between; align-items:center; gap:8px; border:1px dashed var(--line); border-radius:8px; padding:6px 8px; margin-bottom:6px; font-size:13px; }
+  .muted { color:var(--muted); font-size:13px; } .pill { font-size:12px; padding:1px 8px; border-radius:999px; border:1px solid var(--line); }
+</style>
+</head>
+<body>
+<header><h1>Tomato Live demo console</h1><span>Drives the real API from this page. Needs <code>ENABLE_EVAL_HOOKS=true</code>. API docs: <a href="/docs">/docs</a></span></header>
+<main>
+  <section>
+    <div class="card">
+      <h2>1. Cast</h2>
+      <button class="primary" id="bActors">Create 3 riders, 1 restaurant, 1 customer</button>
+      <div class="muted" id="castInfo">Nothing created yet.</div>
+    </div>
+    <div class="card">
+      <h2>2. Order</h2>
+      <button id="bOrder" disabled>Place order (customer)</button>
+      <button id="bPay" disabled>Pay (mock provider webhook)</button>
+      <button id="bReady" disabled>Mark READY (restaurant)</button>
+      <div class="steps" id="steps"></div>
+      <div class="kv"><b>Order</b><span id="oId">-</span><b>Status</b><span id="oStatus">-</span><b>Total</b><span id="oTotal">-</span><b>ETA</b><span id="oEta">-</span><b>Rider</b><span id="oRider">-</span></div>
+    </div>
+    <div class="card">
+      <h2>3. Riders</h2>
+      <div id="offers" class="muted">Offers appear here when the order is READY. Only the nearest free rider gets one at a time, for 30 s.</div>
+      <div style="margin-top:8px">
+        <button id="bToRest" disabled>Ride to restaurant</button>
+        <button id="bPicked" disabled>Mark picked up</button>
+        <button id="bToCust" disabled>Ride to customer</button>
+        <button id="bDelivered" disabled>Mark delivered</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>4. Ask support</h2>
+      <input type="text" id="q" value="where is my order?">
+      <div style="margin-top:8px"><button id="bAsk" disabled>Ask</button><button id="bAsk2" disabled>Why is it late?</button></div>
+      <div id="answer" class="muted"></div>
+    </div>
+  </section>
+  <section>
+    <div id="map">Map (needs internet for Leaflet tiles)</div>
+    <div class="card" style="margin-top:14px"><h2>Live tracking stream (SSE)</h2><div class="log" id="sse"></div></div>
+    <div class="card"><h2>API calls</h2><div class="log" id="calls"></div></div>
+  </section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const STEPS = ["PLACED","ACCEPTED","READY","PICKED_UP","DELIVERED"];
+const NEAR = {lat:21.1458, lng:79.0882};
+let S = {riders:[], rest:null, cust:null, order:null, assigned:null, es:null, pos:{}, markers:{}, map:null, offerTimer:null, pingTimer:null};
+
+function log(el, text, cls) { const d = document.createElement("div"); d.className = cls || ""; d.textContent = new Date().toLocaleTimeString() + "  " + text; $(el).prepend(d); }
+async function api(method, path, token, body, extra) {
+  const headers = Object.assign({"Content-Type":"application/json"}, token ? {Authorization:"Bearer "+token} : {}, extra || {});
+  const r = await fetch(path, {method, headers, body: body ? JSON.stringify(body) : undefined});
+  let j = null; try { j = await r.json(); } catch (e) {}
+  log("calls", `${method} ${path} -> ${r.status}` + (j && j.error ? ` ${j.error.code}` : ""), r.ok ? "req" : "err");
+  return {status:r.status, ok:r.ok, json:j};
+}
+
+// ---- map (optional: page works without Leaflet) ----
+function initMap() {
+  if (typeof L === "undefined" || S.map) return;
+  $("map").textContent = ""; S.map = L.map("map").setView([NEAR.lat, NEAR.lng], 14);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:19, attribution:"&copy; OpenStreetMap"}).addTo(S.map);
+}
+function mark(key, lat, lng, emoji, label) {
+  if (!S.map) return;
+  const icon = L.divIcon({html:`<div style="font-size:22px;line-height:22px">${emoji}</div>`, className:"", iconSize:[24,24], iconAnchor:[12,12]});
+  if (S.markers[key]) S.markers[key].setLatLng([lat, lng]); else S.markers[key] = L.marker([lat, lng], {icon, title:label}).addTo(S.map);
+}
+
+// ---- rendering ----
+function renderOrder(o) {
+  if (!o) return;
+  S.order = Object.assign(S.order || {}, o);
+  $("oId").textContent = S.order.id.slice(0, 8) + "...";
+  $("oStatus").textContent = S.order.status;
+  $("oTotal").textContent = S.order.total;
+  if (o.eta_seconds !== undefined) $("oEta").textContent = o.eta_seconds == null ? "-" : (o.eta_seconds === 0 ? "arrived" : `${Math.max(1, Math.round(o.eta_seconds/60))} min`);
+  const i = STEPS.indexOf(S.order.status);
+  $("steps").innerHTML = STEPS.map((s, k) => `<span class="step ${k < i || S.order.status === "DELIVERED" ? "done" : k === i ? "now" : ""}">${s}</span>`).join("");
+  const st = S.order.status;
+  $("bPay").disabled = !(st === "PLACED");
+  $("bReady").disabled = !(st === "ACCEPTED");
+  $("bToRest").disabled = !(st === "READY" && S.assigned);
+  $("bPicked").disabled = !(st === "READY" && S.assigned);
+  $("bToCust").disabled = !(st === "PICKED_UP");
+  $("bDelivered").disabled = !(st === "PICKED_UP");
+  $("bAsk").disabled = $("bAsk2").disabled = false;
+}
+
+// ---- 1. cast ----
+$("bActors").onclick = async () => {
+  const r = await api("POST", "/api/eval/actors", null, {riders:3, restaurants:1, customers:1, near:NEAR, rider_capacity:2});
+  if (!r.ok) { $("castInfo").textContent = "Failed: is ENABLE_EVAL_HOOKS=true? (" + r.status + ")"; return; }
+  S.riders = r.json.riders; S.rest = r.json.restaurants[0]; S.cust = r.json.customers[0];
+  $("castInfo").textContent = `${S.riders.length} riders, restaurant ${S.rest.id.slice(0,6)}, customer ${S.cust.id.slice(0,6)}`;
+  initMap();
+  // put riders at known spots and keep pinging every 5 s so they stay online (like the real app)
+  S.riders.forEach((rd, i) => { S.pos[rd.id] = {lat: NEAR.lat + 0.004 * (i - 1), lng: NEAR.lng + 0.004 * (1 - i)}; });
+  await Promise.all(S.riders.map(pingRider));
+  clearInterval(S.pingTimer); S.pingTimer = setInterval(() => S.riders.forEach(pingRider), 5000);
+  clearInterval(S.offerTimer); S.offerTimer = setInterval(pollOffers, 1500);
+  $("bOrder").disabled = false;
+};
+async function pingRider(rd) {
+  const p = S.pos[rd.id];
+  await fetch(`/api/riders/${rd.id}/location`, {method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer "+rd.token}, body:JSON.stringify(p)});
+  mark("rider-" + rd.id, p.lat, p.lng, "🛵", "rider " + rd.id.slice(0, 6));
+}
+
+// ---- 2. order ----
+$("bOrder").onclick = async () => {
+  if (S.es) S.es.close();
+  S.assigned = null; S.order = null;
+  const dest = {lat: NEAR.lat + 0.012, lng: NEAR.lng + 0.01};
+  const key = "demo-" + Date.now();
+  const r = await api("POST", "/api/orders", S.cust.token, {restaurant_id:S.rest.id, items:[{name:"Paneer pizza", qty:2, price:249.5}], delivery:dest}, {"Idempotency-Key": key});
+  if (!r.ok) return;
+  S.order = {}; renderOrder(r.json);
+  mark("rest", r.json.pickup.lat, r.json.pickup.lng, "🍅", "restaurant"); mark("cust", r.json.delivery.lat, r.json.delivery.lng, "🏠", "you");
+  if (S.map) S.map.fitBounds([[r.json.pickup.lat, r.json.pickup.lng], [r.json.delivery.lat, r.json.delivery.lng]], {padding:[40,40]});
+  openStream(r.json.id);
+};
+$("bPay").onclick = () => api("POST", `/api/orders/${S.order.id}/pay`, S.cust.token);
+$("bReady").onclick = () => api("POST", `/api/orders/${S.order.id}/status`, S.rest.token, {status:"READY"});
+
+function openStream(id) {
+  S.es = new EventSource(`/api/orders/${id}/track?token=${encodeURIComponent(S.cust.token)}`);
+  ["snapshot","status","rider_assigned","location","eta"].forEach(name => S.es.addEventListener(name, e => {
+    const d = JSON.parse(e.data);
+    const short = Object.assign({}, d); delete short.type;
+    log("sse", name + "  " + JSON.stringify(short), "ev");
+    if (d.status) renderOrder({status:d.status, eta_seconds:d.eta_seconds});
+    else if (d.eta_seconds !== undefined) renderOrder({eta_seconds:d.eta_seconds});
+    if (d.rider && d.rider.lat !== undefined) { mark("rider-" + d.rider.id, d.rider.lat, d.rider.lng, "🛵", "rider"); $("oRider").textContent = d.rider.id.slice(0, 6) + " @ " + d.rider.lat.toFixed(4) + ", " + d.rider.lng.toFixed(4); }
+    else if (d.rider) $("oRider").textContent = d.rider.id.slice(0, 6);
+  }));
+  S.es.onerror = () => log("sse", "stream closed or reconnecting");
+}
+
+// ---- 3. riders ----
+async function pollOffers() {
+  if (!S.order || !S.riders.length) return;
+  const box = $("offers"); const rows = [];
+  for (const rd of S.riders) {
+    const r = await fetch(`/api/riders/${rd.id}/offers`, {headers:{Authorization:"Bearer " + rd.token}});
+    const j = await r.json();
+    (j.offers || []).forEach(o => rows.push({rd, o}));
+  }
+  box.textContent = "";
+  if (!rows.length) { box.textContent = S.assigned ? "Rider " + S.assigned.id.slice(0, 6) + " has the order." : "No pending offers right now."; return; }
+  rows.forEach(({rd, o}) => {
+    const d = document.createElement("div"); d.className = "offer";
+    const left = Math.max(0, Math.round((new Date(o.expires_at) - Date.now()) / 1000));
+    d.innerHTML = `<span>Rider ${rd.id.slice(0,6)} offered order ${o.order_id.slice(0,6)} (${o.distance_m} m, ${left}s left)</span>`;
+    const a = document.createElement("button"); a.className = "primary"; a.textContent = "Accept";
+    a.onclick = async () => { const r = await api("POST", `/api/riders/${rd.id}/offers/${o.offer_id}/accept`, rd.token); if (r.ok) { S.assigned = rd; renderOrder({}); } };
+    const x = document.createElement("button"); x.textContent = "Reject";
+    x.onclick = () => api("POST", `/api/riders/${rd.id}/offers/${o.offer_id}/reject`, rd.token);
+    d.append(a, x); box.append(d);
+  });
+}
+async function rideTo(lat, lng, steps = 12) {
+  const rd = S.assigned, from = S.pos[rd.id];
+  for (let i = 1; i <= steps; i++) {
+    S.pos[rd.id] = {lat: from.lat + (lat - from.lat) * i / steps, lng: from.lng + (lng - from.lng) * i / steps};
+    await pingRider(rd); await new Promise(r => setTimeout(r, 400));
+  }
+}
+$("bToRest").onclick = async () => { $("bToRest").disabled = true; await rideTo(S.order.pickup.lat, S.order.pickup.lng); $("bToRest").disabled = false; };
+$("bPicked").onclick = () => api("POST", `/api/orders/${S.order.id}/status`, S.assigned.token, {status:"PICKED_UP"});
+$("bToCust").onclick = async () => { $("bToCust").disabled = true; await rideTo(S.order.delivery.lat, S.order.delivery.lng, 20); $("bToCust").disabled = false; };
+$("bDelivered").onclick = () => api("POST", `/api/orders/${S.order.id}/status`, S.assigned.token, {status:"DELIVERED"});
+
+// ---- 4. support ----
+async function ask(question) {
+  const r = await api("POST", "/api/support/ask", S.cust.token, {question, order_id:S.order.id});
+  $("answer").textContent = r.ok ? r.json.answer + "  [tools: " + r.json.grounded_in.map(t => t.tool).join(", ") + "]" : "Error " + r.status;
+}
+$("bAsk").onclick = () => ask($("q").value);
+$("bAsk2").onclick = () => ask("why is it late?");
+</script>
+</body>
+</html>
